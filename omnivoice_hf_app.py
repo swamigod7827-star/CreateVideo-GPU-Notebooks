@@ -32,8 +32,9 @@ def get_model():
     global _MODEL
     if _MODEL is None:
         from omnivoice import OmniVoice  # type: ignore
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        _MODEL = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device=device)
+        dev = "cuda:0" if torch.cuda.is_available() else "cpu"
+        dt = torch.float16 if torch.cuda.is_available() else torch.float32
+        _MODEL = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map=dev, dtype=dt, load_asr=True)
     return _MODEL
 
 
@@ -55,7 +56,9 @@ def _run_clone(text: str, ref_path: str | None, ref_text: str | None) -> str:
     model = get_model()
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as out_f:
         out_path = out_f.name
-    model.generate(text=text, ref_audio=ref_path, ref_text=ref_text, output_path=out_path)
+    import soundfile as sf  # type: ignore
+    audio = model.generate(text=text, ref_audio=ref_path, ref_text=ref_text)
+    sf.write(out_path, audio[0], 24000)
     return out_path
 
 

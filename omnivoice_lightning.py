@@ -25,8 +25,9 @@ def get_model():
     global _MODEL
     if _MODEL is None:
         from omnivoice import OmniVoice  # type: ignore
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        _MODEL = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device=device)
+        dev = "cuda:0" if torch.cuda.is_available() else "cpu"
+        dt = torch.float16 if torch.cuda.is_available() else torch.float32
+        _MODEL = OmniVoice.from_pretrained("k2-fsa/OmniVoice", device_map=dev, dtype=dt, load_asr=True)
     return _MODEL
 
 
@@ -54,12 +55,13 @@ def synthesize(body: SynthBody):
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as rf:
                 rf.write(base64.b64decode(body.ref_wav_b64))
                 ref_path = rf.name
-        model.generate(
+        import soundfile as sf  # type: ignore
+        audio = model.generate(
             text=body.text,
             ref_audio=ref_path,
             ref_text=body.ref_transcript or None,
-            output_path=out_path,
         )
+        sf.write(out_path, audio[0], 24000)
         with open(out_path, "rb") as f:
             return {"ok": True, "wav_b64": base64.b64encode(f.read()).decode("ascii")}
     except Exception as e:
