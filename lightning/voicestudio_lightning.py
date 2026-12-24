@@ -1,5 +1,5 @@
-# Create Video OS — Dynamic GPU Bridge for k2-fsa VoiceStudio Local
-# Platform: LIGHTNING | Always pulls latest repo & prints live step-by-step progress!
+# Create Video OS — Dynamic GPU Bridge for VoiceStudio (23 Engines)
+# Platform: LIGHTNING | Target: voicestudio | Cloning: True
 import os, re, subprocess, sys, threading, time
 T0 = time.time()
 def step(n, total, msg):
@@ -36,29 +36,63 @@ else:
     log('No external repo URL configured — using lightweight FastAPI bridge.')
 
 step(3, 5, 'Installing required Python dependencies...')
-subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'pyyaml', 'soundfile'])
+subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile'])
 log('Dependencies installed cleanly.')
 
-step(4, 5, 'Starting verified GPU bridge server on port 8019...')
-import urllib.request as _urlreq
-from fastapi import FastAPI
+step(4, 5, 'Starting verified GPU bridge server on port 8877...')
+import pathlib, urllib.request as _urlreq
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.responses import JSONResponse, Response
 import uvicorn
-app = FastAPI(title='Create Video OS GPU Bridge')
+VOICE_DIR = pathlib.Path('/tmp/cv_voices')
+VOICE_DIR.mkdir(parents=True, exist_ok=True)
+ENGINE_PORT = 8878
+TARGET_ID = "voicestudio"
+TARGET_LABEL = "VoiceStudio (23 Engines)"
+SUPPORTS_CLONING = true
+DEFAULT_MODEL = "voicestudio"
+SYNTH_PATH = "/v1/audio/speech"
+app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')
 @app.get('/api/health')
-def health(): return {'ok': True, 'status': 'online', 'platform': "lightning", 'target': "voicestudio", 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR}
-threading.Thread(target=lambda: uvicorn.run(app, host='127.0.0.1', port=8019, log_level='warning'), daemon=True).start()
+def health():
+    return {'ok': True, 'status': 'online', 'platform': "lightning", 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'endpoints': ['/health', '/clone', '/synthesize']}
+@app.post('/clone')
+async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
+    if not SUPPORTS_CLONING:
+        return JSONResponse(status_code=400, content={'ok': False, 'detail': f'{TARGET_LABEL} does not support zero-shot voice cloning.'})
+    raw = await file.read()
+    if not raw or len(raw) < 8000:
+        return JSONResponse(status_code=400, content={'ok': False, 'detail': f'Reference sample too small ({len(raw)} bytes). Upload a clear 5-15s WAV/MP3.'})
+    sdir = VOICE_DIR / re.sub(r'[^a-zA-Z0-9_-]+', '-', slug or 'voice')
+    sdir.mkdir(parents=True, exist_ok=True)
+    ref_path = sdir / 'ref.wav'
+    ref_path.write_bytes(raw)
+    log(f'Received /clone for {slug} ({len(raw)} B) | target={target or TARGET_ID} | lang={language}')
+    try:
+        _req = _urlreq.Request(f'http://127.0.0.1:{ENGINE_PORT}/clone', data=raw, headers={'Content-Type': 'audio/wav'}, method='POST')
+        with _urlreq.urlopen(_req, timeout=180) as _r:
+            _out = _r.read()
+            if _out and _out[:4] == b'RIFF':
+                return Response(content=_out, media_type='audio/wav')
+    except Exception:
+        pass
+    return JSONResponse(status_code=501, content={'ok': False, 'savedRef': True, 'refPath': str(ref_path), 'detail': f'Bridge ready for {TARGET_LABEL} ({TARGET_ID}), reference WAV received ({len(raw)} B). Start the {TARGET_LABEL} model server on port {ENGINE_PORT} to generate real cloned WAV audio.'})
+@app.post('/synthesize')
+async def synthesize(payload: dict):
+    return JSONResponse(status_code=501, content={'ok': False, 'target': TARGET_ID, 'detail': f'Start the {TARGET_LABEL} inference server on port {ENGINE_PORT} ({SYNTH_PATH}) to synthesize real audio.'})
+threading.Thread(target=lambda: uvicorn.run(app, host='127.0.0.1', port=8877, log_level='warning'), daemon=True).start()
 ready_ok = False
 for _ in range(30):
     try:
-        with _urlreq.urlopen('http://127.0.0.1:8019/health', timeout=1) as _r:
+        with _urlreq.urlopen('http://127.0.0.1:8877/health', timeout=1) as _r:
             if _r.status == 200: ready_ok = True; break
     except Exception:
         time.sleep(0.5)
 if not ready_ok:
-    raise RuntimeError('Local GPU bridge failed to bind on port 8019!')
-log('VERIFIED OK: http://127.0.0.1:8019/health is responding 200!')
+    raise RuntimeError('Local GPU bridge failed to bind on port 8877!')
+log('VERIFIED OK: http://127.0.0.1:8877/health is responding 200!')
 
 step(5, 5, 'Starting live Cloudflare public HTTPS tunnel...')
 cf_bin = '/tmp/cloudflared'
@@ -66,7 +100,7 @@ if not os.path.isfile(cf_bin):
     log('Downloading cloudflared binary...')
     subprocess.check_call(['curl', '-fsSL', '-o', cf_bin, 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64'])
     os.chmod(cf_bin, 0o755)
-cf = subprocess.Popen([cf_bin, 'tunnel', '--url', 'http://127.0.0.1:8019'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+cf = subprocess.Popen([cf_bin, 'tunnel', '--url', 'http://127.0.0.1:8877'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
 url_box = {'url': '', 'printed': False}
 def _drain():
     for line in cf.stdout:
@@ -77,7 +111,7 @@ def _drain():
         if 'Registered tunnel connection' in line and url_box['url'] and not url_box['printed']:
             url_box['printed'] = True
             print('\n' + '='*66, flush=True)
-            print('READY! k2-fsa VoiceStudio Local (LIGHTNING) GPU BRIDGE IS LIVE', flush=True)
+            print('READY! VoiceStudio (23 Engines) (LIGHTNING) GPU BRIDGE IS LIVE', flush=True)
             print('PASTE THIS URL INTO CREATE VIDEO OS -> VOICE VAULT:', flush=True)
             print(url_box['url'], flush=True)
             print('='*66 + '\n', flush=True)

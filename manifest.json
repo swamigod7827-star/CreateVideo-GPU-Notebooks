@@ -1,6 +1,6 @@
 {
-  "totalTargets": 48,
-  "totalFiles": 192,
+  "totalTargets": 47,
+  "totalFiles": 188,
   "platforms": [
     "colab",
     "kaggle",
@@ -133,12 +133,6 @@
       "label": "Voicebox Local OpenAI Server",
       "source": "voice-providers-local",
       "port": 17493
-    },
-    {
-      "id": "voicestudio",
-      "label": "k2-fsa VoiceStudio Local",
-      "source": "voice-providers-local",
-      "port": 8019
     },
     {
       "id": "alltalk_tts",

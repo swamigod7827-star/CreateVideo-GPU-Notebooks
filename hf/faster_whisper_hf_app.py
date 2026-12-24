@@ -1,5 +1,5 @@
 # Create Video OS — Dynamic GPU Bridge for Faster-Whisper Local STT
-# Platform: HF | Always pulls latest repo & prints live step-by-step progress!
+# Platform: HF | Target: faster_whisper | Cloning: False
 import os, re, subprocess, sys, threading, time
 T0 = time.time()
 def step(n, total, msg):
@@ -36,18 +36,52 @@ else:
     log('No external repo URL configured — using lightweight FastAPI bridge.')
 
 step(3, 5, 'Installing required Python dependencies...')
-subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'pyyaml', 'soundfile'])
+subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile'])
 log('Dependencies installed cleanly.')
 
 step(4, 5, 'Starting verified GPU bridge server on port 8039...')
-import urllib.request as _urlreq
-from fastapi import FastAPI
+import pathlib, urllib.request as _urlreq
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.responses import JSONResponse, Response
 import uvicorn
-app = FastAPI(title='Create Video OS GPU Bridge')
+VOICE_DIR = pathlib.Path('/tmp/cv_voices')
+VOICE_DIR.mkdir(parents=True, exist_ok=True)
+ENGINE_PORT = 8040
+TARGET_ID = "faster_whisper"
+TARGET_LABEL = "Faster-Whisper Local STT"
+SUPPORTS_CLONING = false
+DEFAULT_MODEL = "large-v3-turbo"
+SYNTH_PATH = "/v1/audio/speech"
+app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')
 @app.get('/api/health')
-def health(): return {'ok': True, 'status': 'online', 'platform': "hf", 'target': "faster_whisper", 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR}
+def health():
+    return {'ok': True, 'status': 'online', 'platform': "hf", 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'endpoints': ['/health', '/clone', '/synthesize']}
+@app.post('/clone')
+async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
+    if not SUPPORTS_CLONING:
+        return JSONResponse(status_code=400, content={'ok': False, 'detail': f'{TARGET_LABEL} does not support zero-shot voice cloning.'})
+    raw = await file.read()
+    if not raw or len(raw) < 8000:
+        return JSONResponse(status_code=400, content={'ok': False, 'detail': f'Reference sample too small ({len(raw)} bytes). Upload a clear 5-15s WAV/MP3.'})
+    sdir = VOICE_DIR / re.sub(r'[^a-zA-Z0-9_-]+', '-', slug or 'voice')
+    sdir.mkdir(parents=True, exist_ok=True)
+    ref_path = sdir / 'ref.wav'
+    ref_path.write_bytes(raw)
+    log(f'Received /clone for {slug} ({len(raw)} B) | target={target or TARGET_ID} | lang={language}')
+    try:
+        _req = _urlreq.Request(f'http://127.0.0.1:{ENGINE_PORT}/clone', data=raw, headers={'Content-Type': 'audio/wav'}, method='POST')
+        with _urlreq.urlopen(_req, timeout=180) as _r:
+            _out = _r.read()
+            if _out and _out[:4] == b'RIFF':
+                return Response(content=_out, media_type='audio/wav')
+    except Exception:
+        pass
+    return JSONResponse(status_code=501, content={'ok': False, 'savedRef': True, 'refPath': str(ref_path), 'detail': f'Bridge ready for {TARGET_LABEL} ({TARGET_ID}), reference WAV received ({len(raw)} B). Start the {TARGET_LABEL} model server on port {ENGINE_PORT} to generate real cloned WAV audio.'})
+@app.post('/synthesize')
+async def synthesize(payload: dict):
+    return JSONResponse(status_code=501, content={'ok': False, 'target': TARGET_ID, 'detail': f'Start the {TARGET_LABEL} inference server on port {ENGINE_PORT} ({SYNTH_PATH}) to synthesize real audio.'})
 threading.Thread(target=lambda: uvicorn.run(app, host='127.0.0.1', port=8039, log_level='warning'), daemon=True).start()
 ready_ok = False
 for _ in range(30):
