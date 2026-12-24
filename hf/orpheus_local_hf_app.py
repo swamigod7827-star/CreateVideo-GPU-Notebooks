@@ -41,7 +41,7 @@ if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')) and REPO_DIR not in sys.pa
 log('All dependencies installed cleanly (including faster-whisper for auto reference transcript).')
 
 step(4, 5, 'Starting verified GPU bridge + real cloning server on port 8020...')
-import pathlib, traceback, urllib.request as _urlreq
+import base64, pathlib, traceback, urllib.request as _urlreq
 import soundfile as _sf
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -157,7 +157,8 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             save_audio(str(out_wav), audios[0], mdl.sampling_rate)
             wav_bytes = out_wav.read_bytes()
             log(f'[CLONE 6/6] SUCCESS! Streaming real cloned WAV ({len(wav_bytes)} bytes) back to Create Video OS!')
-            return Response(content=wav_bytes, media_type='audio/wav')
+            _hdrs = {'X-Ref-Transcript': base64.urlsafe_b64encode(str(resolved_ref_txt or '').encode('utf-8')).decode('ascii')[:4000]}
+            return Response(content=wav_bytes, media_type='audio/wav', headers=_hdrs)
         except Exception as _e:
             log(f'[CLONE ERROR] {_e}')
             traceback.print_exc()
