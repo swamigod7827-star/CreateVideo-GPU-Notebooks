@@ -72,33 +72,43 @@ def _get_vs_model():
         _MODEL_CACHE['model'] = mdl
         log('  [MODEL] Loaded & cached on GPU!')
         return mdl
-def _transcribe_ref(wav_path, hint_text=''):
+def _transcribe_ref(wav_path, hint_text='', lang_hint=''):
     if (hint_text or '').strip():
         return hint_text.strip()
+    w_lang = None
+    lh = (lang_hint or '').strip().lower()
+    if lh.startswith('hi') or 'hindi' in lh: w_lang = 'hi'
+    elif lh.startswith('en') or 'english' in lh: w_lang = 'en'
+    elif lh.startswith('es') or 'spanish' in lh: w_lang = 'es'
+    elif lh.startswith('fr') or 'french' in lh: w_lang = 'fr'
+    elif lh.startswith('de') or 'german' in lh: w_lang = 'de'
     try:
         if _MODEL_CACHE['asr'] is None:
             from faster_whisper import WhisperModel
-            log('  [ASR] Loading faster-whisper (tiny) for auto reference transcript...')
-            _MODEL_CACHE['asr'] = WhisperModel('tiny', device='cpu', compute_type='int8')
-        segs, _info = _MODEL_CACHE['asr'].transcribe(str(wav_path), vad_filter=False)
+            asr_dev = 'cuda' if has_cuda else 'cpu'
+            asr_type = 'float16' if has_cuda else 'int8'
+            asr_size = 'small' if has_cuda else 'base'
+            log(f'  [ASR] Loading faster-whisper ({asr_size} on {asr_dev}) for accurate native transcript...')
+            _MODEL_CACHE['asr'] = WhisperModel(asr_size, device=asr_dev, compute_type=asr_type)
+        segs, _info = _MODEL_CACHE['asr'].transcribe(str(wav_path), language=w_lang, vad_filter=False)
         txt = ' '.join((s.text or '').strip() for s in segs).strip()
         if txt:
-            log(f'  [ASR] Transcript ({_info.language}): {txt[:80]}')
+            log(f'  [ASR] Transcript ({_info.language}): {txt[:100]}')
             return txt
     except Exception as _ae:
         log(f'  [ASR] faster-whisper failed: {_ae}')
     try:
         from transformers import pipeline as _hf_pipe
-        log('  [ASR] Trying transformers whisper-tiny fallback...')
-        asr = _hf_pipe('automatic-speech-recognition', model='openai/whisper-tiny', device=0 if has_cuda else -1)
-        res = asr(str(wav_path))
+        log('  [ASR] Trying transformers whisper-small fallback...')
+        asr = _hf_pipe('automatic-speech-recognition', model='openai/whisper-small', device=0 if has_cuda else -1)
+        res = asr(str(wav_path), generate_kwargs={'language': w_lang} if w_lang else None)
         txt = str((res or {}).get('text') or '').strip()
         if txt:
-            log(f'  [ASR] Fallback transcript: {txt[:80]}')
+            log(f'  [ASR] Fallback transcript: {txt[:100]}')
             return txt
     except Exception as _fe:
         log(f'  [ASR] Fallback skipped: {_fe}')
-    return 'Hello this is my natural speaking voice sample.'
+    return 'नमस्ते यह मेरी आवाज़ का सैंपल है।' if w_lang == 'hi' else 'Hello this is my natural speaking voice sample.'
 def _prepare_ref_wav(raw_path, out_path, max_sec=_TARGET_MAX_REF_SEC):
     data, sr = _sf.read(str(raw_path), dtype='float32')
     if getattr(data, 'ndim', 1) > 1:
@@ -147,12 +157,12 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             log('[CLONE 3/6] Ensuring cloning model is loaded on GPU...')
             mdl = _get_vs_model()
             log('[CLONE 4/6] Resolving reference transcript (Whisper auto-ASR)...')
-            resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text)
+            resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text, lang_hint=language)
             from omnivoice.utils.audio import save_audio
             lang_arg = (language or '').strip() or None
             if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
-            log(f'[CLONE 5/6] Generating cloned WAV on GPU (lang={lang_arg or "auto"})...')
-            audios = mdl.generate(text=synth_text, language=lang_arg, ref_audio=str(ref_path), ref_text=resolved_ref_txt)
+            log(f'[CLONE 5/6] Generating native-accent cloned WAV on GPU (lang={lang_arg or "auto"}, steps=32)...')
+            audios = mdl.generate(text=synth_text, language=lang_arg, ref_audio=str(ref_path), ref_text=resolved_ref_txt, num_step=32, guidance_scale=2.0, denoise=True, postprocess_output=True)
             out_wav = sdir / 'cloned_preview.wav'
             save_audio(str(out_wav), audios[0], mdl.sampling_rate)
             wav_bytes = out_wav.read_bytes()
