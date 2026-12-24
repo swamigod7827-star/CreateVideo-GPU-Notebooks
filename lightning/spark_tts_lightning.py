@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8029
-TARGET_ID = "spark_tts"
-TARGET_LABEL = "SparkAudio Spark-TTS 0.5B"
-SUPPORTS_CLONING = true
-DEFAULT_MODEL = "Spark-TTS-0.5B"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'spark_tts'
+TARGET_LABEL = 'SparkAudio Spark-TTS 0.5B'
+SUPPORTS_CLONING = True
+DEFAULT_MODEL = 'Spark-TTS-0.5B'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

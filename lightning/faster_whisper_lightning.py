@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8040
-TARGET_ID = "faster_whisper"
-TARGET_LABEL = "Faster-Whisper Local STT"
-SUPPORTS_CLONING = false
-DEFAULT_MODEL = "large-v3-turbo"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'faster_whisper'
+TARGET_LABEL = 'Faster-Whisper Local STT'
+SUPPORTS_CLONING = False
+DEFAULT_MODEL = 'large-v3-turbo'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

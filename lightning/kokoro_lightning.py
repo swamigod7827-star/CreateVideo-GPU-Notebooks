@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8881
-TARGET_ID = "kokoro"
-TARGET_LABEL = "Kokoro 82M Ultra Light TTS"
-SUPPORTS_CLONING = false
-DEFAULT_MODEL = "kokoro"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'kokoro'
+TARGET_LABEL = 'Kokoro 82M Ultra Light TTS'
+SUPPORTS_CLONING = False
+DEFAULT_MODEL = 'kokoro'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

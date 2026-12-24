@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8013
-TARGET_ID = "vibevoice"
-TARGET_LABEL = "Microsoft VibeVoice Multi-Speaker"
-SUPPORTS_CLONING = true
-DEFAULT_MODEL = "VibeVoice-1.5B"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'vibevoice'
+TARGET_LABEL = 'Microsoft VibeVoice Multi-Speaker'
+SUPPORTS_CLONING = True
+DEFAULT_MODEL = 'VibeVoice-1.5B'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8026
-TARGET_ID = "indic_f5"
-TARGET_LABEL = "AI4Bharat IndicF5 Cloning"
-SUPPORTS_CLONING = true
-DEFAULT_MODEL = "IndicF5"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'indic_f5'
+TARGET_LABEL = 'AI4Bharat IndicF5 Cloning'
+SUPPORTS_CLONING = True
+DEFAULT_MODEL = 'IndicF5'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

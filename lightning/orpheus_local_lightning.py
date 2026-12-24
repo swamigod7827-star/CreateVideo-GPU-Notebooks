@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8021
-TARGET_ID = "orpheus_local"
-TARGET_LABEL = "Canopy Orpheus TTS Local"
-SUPPORTS_CLONING = true
-DEFAULT_MODEL = "orpheus-3b"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'orpheus_local'
+TARGET_LABEL = 'Canopy Orpheus TTS Local'
+SUPPORTS_CLONING = True
+DEFAULT_MODEL = 'orpheus-3b'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

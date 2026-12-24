@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8041
-TARGET_ID = "sensevoice"
-TARGET_LABEL = "FunAudioLLM SenseVoice STT"
-SUPPORTS_CLONING = false
-DEFAULT_MODEL = "SenseVoiceSmall"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'sensevoice'
+TARGET_LABEL = 'FunAudioLLM SenseVoice STT'
+SUPPORTS_CLONING = False
+DEFAULT_MODEL = 'SenseVoiceSmall'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

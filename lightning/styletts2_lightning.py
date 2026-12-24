@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8019
-TARGET_ID = "styletts2"
-TARGET_LABEL = "StyleTTS2 Human-Level Local"
-SUPPORTS_CLONING = true
-DEFAULT_MODEL = "styletts2-ljspeech"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'styletts2'
+TARGET_LABEL = 'StyleTTS2 Human-Level Local'
+SUPPORTS_CLONING = True
+DEFAULT_MODEL = 'styletts2-ljspeech'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')

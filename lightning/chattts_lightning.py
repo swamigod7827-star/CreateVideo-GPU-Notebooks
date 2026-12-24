@@ -47,11 +47,11 @@ import uvicorn
 VOICE_DIR = pathlib.Path('/tmp/cv_voices')
 VOICE_DIR.mkdir(parents=True, exist_ok=True)
 ENGINE_PORT = 8022
-TARGET_ID = "chattts"
-TARGET_LABEL = "2Noise ChatTTS Dialogue"
-SUPPORTS_CLONING = true
-DEFAULT_MODEL = "chattts"
-SYNTH_PATH = "/v1/audio/speech"
+TARGET_ID = 'chattts'
+TARGET_LABEL = '2Noise ChatTTS Dialogue'
+SUPPORTS_CLONING = True
+DEFAULT_MODEL = 'chattts'
+SYNTH_PATH = '/v1/audio/speech'
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')
