@@ -1,5 +1,6 @@
 # STEP 1/5 — Hardware & CUDA Check (Meta MMS-TTS (1100+ Langs) | LIGHTNING)
-import os, re, subprocess, sys, threading, time
+import gc, os, re, subprocess, sys, threading, time
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 T0 = time.time()
 def step(n, total, msg):
     elapsed = int(time.time() - T0)
@@ -91,10 +92,10 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint='', lang_iso=''):
     try:
         if _MODEL_CACHE['asr'] is None:
             from faster_whisper import WhisperModel
-            asr_dev = 'cuda' if has_cuda else 'cpu'
-            asr_type = 'float16' if has_cuda else 'int8'
-            asr_size = 'small' if has_cuda else 'base'
-            log(f'  [ASR] Loading faster-whisper ({asr_size} on {asr_dev})...')
+            asr_dev = 'cpu'
+            asr_type = 'int8'
+            asr_size = 'small'
+            log(f'  [ASR] Loading faster-whisper ({asr_size} on CPU int8 to keep GPU VRAM free)...')
             _MODEL_CACHE['asr'] = WhisperModel(asr_size, device=asr_dev, compute_type=asr_type)
         segs, _info = _MODEL_CACHE['asr'].transcribe(str(wav_path), language=w_lang, vad_filter=False)
         txt = ' '.join((s.text or '').strip() for s in segs).strip()
@@ -106,7 +107,7 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint='', lang_iso=''):
     try:
         from transformers import pipeline as _hf_pipe
         log('  [ASR] Trying transformers whisper-small fallback...')
-        asr = _hf_pipe('automatic-speech-recognition', model='openai/whisper-small', device=0 if has_cuda else -1)
+        asr = _hf_pipe('automatic-speech-recognition', model='openai/whisper-small', device=-1)
         res = asr(str(wav_path), generate_kwargs={'language': w_lang} if w_lang else None)
         txt = str((res or {}).get('text') or '').strip()
         if txt:
@@ -122,7 +123,7 @@ def _isolate_vocals(in_wav, work_dir):
         sep_out = work_dir / 'demucs_out'
         sep_out.mkdir(parents=True, exist_ok=True)
         log('  [BGM-CLEAN] Running Demucs vocal isolation (removing background music/noise)...')
-        cmd = [sys.executable, '-m', 'demucs.separate', '--two-stems=vocals', '-n', 'htdemucs', '--device', 'cuda' if has_cuda else 'cpu', '-o', str(sep_out), str(in_wav)]
+        cmd = [sys.executable, '-m', 'demucs.separate', '--two-stems=vocals', '-n', 'htdemucs', '--device', 'cpu', '-o', str(sep_out), str(in_wav)]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         if proc.returncode == 0:
             cands = list(sep_out.rglob('vocals.wav'))
@@ -193,12 +194,24 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             mdl = _get_vs_model()
             log('[CLONE 4/6] Resolving reference transcript (Whisper auto-ASR)...')
             resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text, lang_hint=language, lang_iso=lang_iso)
+            _MODEL_CACHE['asr'] = None
+            gc.collect()
+            if has_cuda: torch.cuda.empty_cache()
             from omnivoice.utils.audio import save_audio
             lang_arg = (language or '').strip() or None
             if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
-            log(f'[CLONE 5/6] Generating native-accent cloned WAV on GPU (lang={lang_arg or "auto"}, steps=32)...')
-            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 32, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
-            audios = mdl.generate(**gen_kw)
+            log(f'[CLONE 5/6] Generating native-accent cloned WAV on GPU (lang={lang_arg or "auto"}, VRAM-safe)...')
+            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 24, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+            with torch.inference_mode():
+                try:
+                    audios = mdl.generate(**gen_kw)
+                except torch.OutOfMemoryError:
+                    log('  [VRAM] Flushing cache & retrying with compact 16-step settings...')
+                    gc.collect()
+                    if has_cuda: torch.cuda.empty_cache()
+                    gen_kw['num_step'] = 16
+                    audios = mdl.generate(**gen_kw)
+            if has_cuda: torch.cuda.empty_cache()
             out_wav = sdir / 'cloned_preview.wav'
             save_audio(str(out_wav), audios[0], mdl.sampling_rate)
             wav_bytes = out_wav.read_bytes()
