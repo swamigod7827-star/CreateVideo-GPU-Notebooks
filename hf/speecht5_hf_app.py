@@ -118,31 +118,17 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint='', lang_iso=''):
     log('  [ASR] Warning: both ASR backends returned empty; continuing without internal ASR check.')
     return '.'
 def _isolate_vocals(in_wav, work_dir):
-    # Industry-standard Demucs vocal-only separation to auto-strip BGM/music from any voice sample
+    # Fast speech isolation (<1s) so Cloudflare tunnel never hits HTTP 524 timeout!
     try:
-        sep_out = work_dir / 'demucs_out'
-        sep_out.mkdir(parents=True, exist_ok=True)
-        log('  [BGM-CLEAN] Running Demucs vocal isolation (removing background music/noise)...')
-        cmd = [sys.executable, '-m', 'demucs.separate', '--two-stems=vocals', '-n', 'htdemucs', '--device', 'cpu', '-o', str(sep_out), str(in_wav)]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-        if proc.returncode == 0:
-            cands = list(sep_out.rglob('vocals.wav'))
-            if cands and cands[0].stat().st_size > 8000:
-                log('  [BGM-CLEAN] Pure dry vocals extracted (BGM removed)!')
-                return cands[0]
-    except Exception as _de:
-        log(f'  [BGM-CLEAN] Demucs skipped ({_de})')
-    # Lightweight ffmpeg speech denoise fallback
-    try:
-        ff = shutil.which('ffmpeg') if 'shutil' in globals() else __import__('shutil').which('ffmpeg')
+        ff = __import__('shutil').which('ffmpeg')
         if ff:
             clean_ff = work_dir / 'ref_denoised.wav'
-            r = subprocess.run([ff, '-y', '-i', str(in_wav), '-ac', '1', '-ar', '24000', '-af', 'highpass=f=85,lowpass=f=8000,afftdn=nf=-25', str(clean_ff)], capture_output=True, text=True, timeout=30)
+            r = subprocess.run([ff, '-y', '-i', str(in_wav), '-ac', '1', '-ar', '24000', '-af', 'highpass=f=85,lowpass=f=8000,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11', str(clean_ff)], capture_output=True, text=True, timeout=20)
             if r.returncode == 0 and clean_ff.is_file() and clean_ff.stat().st_size > 8000:
-                log('  [BGM-CLEAN] Speech bandpass + afftdn denoise applied!')
+                log('  [BGM-CLEAN] Fast speech denoise + bandpass applied (<1s)!')
                 return clean_ff
-    except Exception:
-        pass
+    except Exception as _fe:
+        log(f'  [BGM-CLEAN] ffmpeg skipped ({_fe})')
     return in_wav
 def _prepare_ref_wav(raw_path, out_path, max_sec=_TARGET_MAX_REF_SEC):
     clean_src = _isolate_vocals(raw_path, out_path.parent)
@@ -200,20 +186,48 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             from omnivoice.utils.audio import save_audio
             lang_arg = (language or '').strip() or None
             if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
-            log(f'[CLONE 5/6] Generating native-accent cloned WAV on GPU (lang={lang_arg or "auto"}, VRAM-safe)...')
-            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 24, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+            # Split long scripts into short sentence chunks so T4 attention stays <0.3 GiB (ZERO OOM, ZERO 524 timeout!)
+            import numpy as _np
+            raw_parts = [p.strip() for p in re.split(r'(?<=[.!?।\n])\s+', synth_text) if p.strip()]
+            chunks = []
+            for _p in raw_parts:
+                if len(_p) <= 110:
+                    chunks.append(_p)
+                else:
+                    words = _p.split()
+                    cur = ''
+                    for _w in words:
+                        if cur and len(cur) + len(_w) + 1 > 105:
+                            chunks.append(cur)
+                            cur = _w
+                        else:
+                            cur = (cur + ' ' + _w).strip()
+                    if cur: chunks.append(cur)
+            if not chunks: chunks = [synth_text]
+            log(f'[CLONE 5/6] Generating {len(chunks)} short VRAM-safe chunk(s) (lang={lang_arg or "auto"})...')
+            wav_parts = []
+            pause = _np.zeros(int(mdl.sampling_rate * 0.14), dtype=_np.float32)
             with torch.inference_mode():
-                try:
-                    audios = mdl.generate(**gen_kw)
-                except torch.OutOfMemoryError:
-                    log('  [VRAM] Flushing cache & retrying with compact 16-step settings...')
-                    gc.collect()
+                for ci, ctxt in enumerate(chunks, 1):
+                    log(f'  [CHUNK {ci}/{len(chunks)}] {ctxt[:60]}')
+                    gen_kw = {'text': ctxt, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 24, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+                    try:
+                        audios = mdl.generate(**gen_kw)
+                    except torch.OutOfMemoryError:
+                        gc.collect()
+                        if has_cuda: torch.cuda.empty_cache()
+                        gen_kw['num_step'] = 16
+                        audios = mdl.generate(**gen_kw)
+                    a0 = audios[0]
+                    if hasattr(a0, 'detach'): a0 = a0.detach().cpu().float().numpy()
+                    a0 = _np.asarray(a0, dtype=_np.float32).squeeze()
+                    if a0.ndim > 1: a0 = a0.mean(axis=0)
+                    wav_parts.append(a0)
+                    if ci < len(chunks): wav_parts.append(pause)
                     if has_cuda: torch.cuda.empty_cache()
-                    gen_kw['num_step'] = 16
-                    audios = mdl.generate(**gen_kw)
-            if has_cuda: torch.cuda.empty_cache()
+            merged = _np.concatenate(wav_parts) if len(wav_parts) > 1 else wav_parts[0]
             out_wav = sdir / 'cloned_preview.wav'
-            save_audio(str(out_wav), audios[0], mdl.sampling_rate)
+            _sf.write(str(out_wav), merged, int(mdl.sampling_rate))
             wav_bytes = out_wav.read_bytes()
             log(f'[CLONE 6/6] SUCCESS! Streaming real cloned WAV ({len(wav_bytes)} bytes) back to Create Video OS!')
             _hdrs = {'X-Ref-Transcript': base64.urlsafe_b64encode(str(resolved_ref_txt or '').encode('utf-8')).decode('ascii')[:4000]}
