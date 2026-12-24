@@ -35,7 +35,7 @@ else:
     log('No external repo URL configured — using lightweight FastAPI bridge.')
 
 step(3, 5, 'Installing required Python dependencies...')
-subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile', 'transformers', 'accelerate', 'safetensors', 'torchaudio', 'librosa', 'einops', 'scipy', 'faster-whisper'])
+subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile', 'transformers', 'accelerate', 'safetensors', 'torchaudio', 'librosa', 'einops', 'scipy', 'faster-whisper', 'demucs'])
 if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')) and REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
 log('All dependencies installed cleanly (including faster-whisper for auto reference transcript).')
@@ -109,8 +109,36 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint=''):
     except Exception as _fe:
         log(f'  [ASR] Fallback skipped: {_fe}')
     return 'नमस्ते यह मेरी आवाज़ का सैंपल है।' if w_lang == 'hi' else 'Hello this is my natural speaking voice sample.'
+def _isolate_vocals(in_wav, work_dir):
+    # Industry-standard Demucs vocal-only separation to auto-strip BGM/music from any voice sample
+    try:
+        sep_out = work_dir / 'demucs_out'
+        sep_out.mkdir(parents=True, exist_ok=True)
+        log('  [BGM-CLEAN] Running Demucs vocal isolation (removing background music/noise)...')
+        cmd = [sys.executable, '-m', 'demucs.separate', '--two-stems=vocals', '-n', 'htdemucs', '--device', 'cuda' if has_cuda else 'cpu', '-o', str(sep_out), str(in_wav)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        if proc.returncode == 0:
+            cands = list(sep_out.rglob('vocals.wav'))
+            if cands and cands[0].stat().st_size > 8000:
+                log('  [BGM-CLEAN] Pure dry vocals extracted (BGM removed)!')
+                return cands[0]
+    except Exception as _de:
+        log(f'  [BGM-CLEAN] Demucs skipped ({_de})')
+    # Lightweight ffmpeg speech denoise fallback
+    try:
+        ff = shutil.which('ffmpeg') if 'shutil' in globals() else __import__('shutil').which('ffmpeg')
+        if ff:
+            clean_ff = work_dir / 'ref_denoised.wav'
+            r = subprocess.run([ff, '-y', '-i', str(in_wav), '-ac', '1', '-ar', '24000', '-af', 'highpass=f=85,lowpass=f=8000,afftdn=nf=-25', str(clean_ff)], capture_output=True, text=True, timeout=30)
+            if r.returncode == 0 and clean_ff.is_file() and clean_ff.stat().st_size > 8000:
+                log('  [BGM-CLEAN] Speech bandpass + afftdn denoise applied!')
+                return clean_ff
+    except Exception:
+        pass
+    return in_wav
 def _prepare_ref_wav(raw_path, out_path, max_sec=_TARGET_MAX_REF_SEC):
-    data, sr = _sf.read(str(raw_path), dtype='float32')
+    clean_src = _isolate_vocals(raw_path, out_path.parent)
+    data, sr = _sf.read(str(clean_src), dtype='float32')
     if getattr(data, 'ndim', 1) > 1:
         data = data.mean(axis=1)
     dur = len(data) / float(sr) if sr else 0.0
@@ -152,7 +180,7 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
         pass
     if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')):
         try:
-            log(f'[CLONE 2/6] Smart auto-trimming reference WAV (max {_TARGET_MAX_REF_SEC:.0f}s)...')
+            log(f'[CLONE 2/6] Auto-removing BGM (Demucs) & trimming reference WAV (max {_TARGET_MAX_REF_SEC:.0f}s)...')
             _prepare_ref_wav(raw_ref_path, ref_path, max_sec=_TARGET_MAX_REF_SEC)
             log('[CLONE 3/6] Ensuring cloning model is loaded on GPU...')
             mdl = _get_vs_model()
