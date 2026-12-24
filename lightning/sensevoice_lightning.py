@@ -197,18 +197,18 @@ def _run_clone_job(job_id, slug, target, raw, synth_text, language, lang_iso, re
         if buf: chunks.append(buf)
         if not chunks: chunks = [synth_text]
         wav_parts = []
-        pause = _np.zeros(int(mdl.sampling_rate * 0.14), dtype=_np.float32)
+        pause = _np.zeros(int(mdl.sampling_rate * 0.32), dtype=_np.float32)
         with torch.inference_mode():
             for ci, ctxt in enumerate(chunks, 1):
                 cpct = 55 + int((ci - 1) / max(len(chunks), 1) * 38)
-                _j(f'[CLONE 5/6] Generating chunk {ci}/{len(chunks)}: {ctxt[:55]}', cpct)
-                gen_kw = {'text': ctxt, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 24, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+                _j(f'[CLONE 5/6] Generating studio-quality chunk {ci}/{len(chunks)}: {ctxt[:55]}', cpct)
+                gen_kw = {'text': ctxt, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 32, 'guidance_scale': 2.2, 'speed': 0.92, 't_shift': 0.12, 'denoise': True, 'postprocess_output': True}
                 try:
                     audios = mdl.generate(**gen_kw)
                 except torch.OutOfMemoryError:
                     gc.collect()
                     if has_cuda: torch.cuda.empty_cache()
-                    gen_kw['num_step'] = 16
+                    gen_kw['num_step'] = 20
                     audios = mdl.generate(**gen_kw)
                 a0 = audios[0]
                 if hasattr(a0, 'detach'): a0 = a0.detach().cpu().float().numpy()
@@ -307,17 +307,17 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             if not chunks: chunks = [synth_text]
             log(f'[CLONE 5/6] Generating {len(chunks)} short VRAM-safe chunk(s) (lang={lang_arg or "auto"})...')
             wav_parts = []
-            pause = _np.zeros(int(mdl.sampling_rate * 0.14), dtype=_np.float32)
+            pause = _np.zeros(int(mdl.sampling_rate * 0.32), dtype=_np.float32)
             with torch.inference_mode():
                 for ci, ctxt in enumerate(chunks, 1):
                     log(f'  [CHUNK {ci}/{len(chunks)}] {ctxt[:60]}')
-                    gen_kw = {'text': ctxt, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 24, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+                    gen_kw = {'text': ctxt, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 32, 'guidance_scale': 2.2, 'speed': 0.92, 't_shift': 0.12, 'denoise': True, 'postprocess_output': True}
                     try:
                         audios = mdl.generate(**gen_kw)
                     except torch.OutOfMemoryError:
                         gc.collect()
                         if has_cuda: torch.cuda.empty_cache()
-                        gen_kw['num_step'] = 16
+                        gen_kw['num_step'] = 20
                         audios = mdl.generate(**gen_kw)
                     a0 = audios[0]
                     if hasattr(a0, 'detach'): a0 = a0.detach().cpu().float().numpy()
