@@ -1,0 +1,300 @@
+{
+  "totalTargets": 48,
+  "totalFiles": 192,
+  "platforms": [
+    "colab",
+    "kaggle",
+    "lightning",
+    "hf"
+  ],
+  "targets": [
+    {
+      "id": "voicestudio",
+      "label": "VoiceStudio (23 Engines)",
+      "source": "cloned-repo",
+      "port": 8877
+    },
+    {
+      "id": "piper",
+      "label": "Local Piper C++ Engine",
+      "source": "voice-providers-local",
+      "port": 5000
+    },
+    {
+      "id": "kokoro",
+      "label": "Kokoro 82M Ultra Light TTS",
+      "source": "voice-providers-local",
+      "port": 8880
+    },
+    {
+      "id": "coqui",
+      "label": "Local Coqui XTTS-v2 Engine",
+      "source": "voice-providers-local",
+      "port": 8020
+    },
+    {
+      "id": "f5_tts",
+      "label": "F5-TTS Flow-Matching Clone",
+      "source": "voice-providers-local",
+      "port": 7860
+    },
+    {
+      "id": "chatterbox",
+      "label": "Resemble Chatterbox Local",
+      "source": "voice-providers-local",
+      "port": 8004
+    },
+    {
+      "id": "qwen3_tts",
+      "label": "Qwen3-TTS Multilingual",
+      "source": "voice-providers-local",
+      "port": 8008
+    },
+    {
+      "id": "zonos",
+      "label": "Zyphra Zonos Local (MoE)",
+      "source": "voice-providers-local",
+      "port": 7861
+    },
+    {
+      "id": "voxcpm",
+      "label": "OpenBMB VoxCPM (30 Langs)",
+      "source": "voice-providers-local",
+      "port": 8010
+    },
+    {
+      "id": "moss_tts",
+      "label": "OpenMOSS MOSS-TTS Long-Form",
+      "source": "voice-providers-local",
+      "port": 8011
+    },
+    {
+      "id": "vibevoice",
+      "label": "Microsoft VibeVoice Multi-Speaker",
+      "source": "voice-providers-local",
+      "port": 8012
+    },
+    {
+      "id": "fireredtts",
+      "label": "FireRedTTS Expressive Clone",
+      "source": "voice-providers-local",
+      "port": 8013
+    },
+    {
+      "id": "pocket_tts",
+      "label": "Kyutai Pocket TTS (Ultra Fast)",
+      "source": "voice-providers-local",
+      "port": 8014
+    },
+    {
+      "id": "matcha_tts",
+      "label": "Matcha-TTS Flow Matching",
+      "source": "voice-providers-local",
+      "port": 8015
+    },
+    {
+      "id": "bark",
+      "label": "Suno Bark Expressive Audio",
+      "source": "voice-providers-local",
+      "port": 8016
+    },
+    {
+      "id": "rvc",
+      "label": "RVC Voice Conversion WebUI",
+      "source": "voice-providers-local",
+      "port": 7865
+    },
+    {
+      "id": "so_vits_svc",
+      "label": "So-VITS-SVC Singing Convert",
+      "source": "voice-providers-local",
+      "port": 7866
+    },
+    {
+      "id": "gpt_sovits",
+      "label": "GPT-SoVITS Few-Shot Clone",
+      "source": "voice-providers-local",
+      "port": 9880
+    },
+    {
+      "id": "openvoice",
+      "label": "MyShell OpenVoice v2 Local",
+      "source": "voice-providers-local",
+      "port": 8017
+    },
+    {
+      "id": "styletts2",
+      "label": "StyleTTS2 Human-Level Local",
+      "source": "voice-providers-local",
+      "port": 8018
+    },
+    {
+      "id": "voicebox",
+      "label": "Voicebox Local OpenAI Server",
+      "source": "voice-providers-local",
+      "port": 17493
+    },
+    {
+      "id": "voicestudio",
+      "label": "k2-fsa VoiceStudio Local",
+      "source": "voice-providers-local",
+      "port": 8019
+    },
+    {
+      "id": "alltalk_tts",
+      "label": "AllTalk TTS Unified Wrapper",
+      "source": "voice-providers-local",
+      "port": 7851
+    },
+    {
+      "id": "orpheus_local",
+      "label": "Canopy Orpheus TTS Local",
+      "source": "voice-providers-local",
+      "port": 8020
+    },
+    {
+      "id": "cosyvoice",
+      "label": "FunAudioLLM CosyVoice 2",
+      "source": "voice-providers-local",
+      "port": 50000
+    },
+    {
+      "id": "chattts",
+      "label": "2Noise ChatTTS Dialogue",
+      "source": "voice-providers-local",
+      "port": 8021
+    },
+    {
+      "id": "melotts",
+      "label": "MyShell MeloTTS Fast Multi-Lang",
+      "source": "voice-providers-local",
+      "port": 8022
+    },
+    {
+      "id": "parler_tts",
+      "label": "HuggingFace Parler-TTS",
+      "source": "voice-providers-local",
+      "port": 8023
+    },
+    {
+      "id": "indic_parler",
+      "label": "AI4Bharat Indic Parler-TTS",
+      "source": "voice-providers-local",
+      "port": 8024
+    },
+    {
+      "id": "indic_f5",
+      "label": "AI4Bharat IndicF5 Cloning",
+      "source": "voice-providers-local",
+      "port": 8025
+    },
+    {
+      "id": "nari_dia",
+      "label": "Nari Labs Dia 1.6B Dialogue",
+      "source": "voice-providers-local",
+      "port": 8026
+    },
+    {
+      "id": "sesame_csm",
+      "label": "Sesame CSM-1B Conversational",
+      "source": "voice-providers-local",
+      "port": 8027
+    },
+    {
+      "id": "spark_tts",
+      "label": "SparkAudio Spark-TTS 0.5B",
+      "source": "voice-providers-local",
+      "port": 8028
+    },
+    {
+      "id": "llasa_tts",
+      "label": "Llasa-1B Speech LLM",
+      "source": "voice-providers-local",
+      "port": 8029
+    },
+    {
+      "id": "outetts",
+      "label": "OuteTTS Lightweight Local",
+      "source": "voice-providers-local",
+      "port": 8030
+    },
+    {
+      "id": "indextts",
+      "label": "IndexTeam IndexTTS Local",
+      "source": "voice-providers-local",
+      "port": 8031
+    },
+    {
+      "id": "maskgct",
+      "label": "Amphion MaskGCT Zero-Shot",
+      "source": "voice-providers-local",
+      "port": 8032
+    },
+    {
+      "id": "megatts3",
+      "label": "ByteDance MegaTTS3 Local",
+      "source": "voice-providers-local",
+      "port": 8033
+    },
+    {
+      "id": "mms_tts",
+      "label": "Meta MMS-TTS (1100+ Langs)",
+      "source": "voice-providers-local",
+      "port": 8034
+    },
+    {
+      "id": "tortoise_tts",
+      "label": "Tortoise-TTS Studio Local",
+      "source": "voice-providers-local",
+      "port": 8035
+    },
+    {
+      "id": "speecht5",
+      "label": "Microsoft SpeechT5 Local",
+      "source": "voice-providers-local",
+      "port": 8036
+    },
+    {
+      "id": "sherpa_onnx",
+      "label": "k2-fsa Sherpa-ONNX Edge TTS",
+      "source": "voice-providers-local",
+      "port": 8037
+    },
+    {
+      "id": "kittentts",
+      "label": "KittenTTS Ultra-Mini 25MB",
+      "source": "voice-providers-local",
+      "port": 8038
+    },
+    {
+      "id": "kokoro_fastapi",
+      "label": "Kokoro-FastAPI OpenAI Server",
+      "source": "voice-providers-local",
+      "port": 8880
+    },
+    {
+      "id": "openedai_speech",
+      "label": "openedai-speech Drop-in API",
+      "source": "voice-providers-local",
+      "port": 8000
+    },
+    {
+      "id": "faster_whisper",
+      "label": "Faster-Whisper Local STT",
+      "source": "voice-providers-local",
+      "port": 8039
+    },
+    {
+      "id": "sensevoice",
+      "label": "FunAudioLLM SenseVoice STT",
+      "source": "voice-providers-local",
+      "port": 8040
+    },
+    {
+      "id": "deepfilternet",
+      "label": "DeepFilterNet Noise Cleaner",
+      "source": "voice-providers-local",
+      "port": 8041
+    }
+  ]
+}
