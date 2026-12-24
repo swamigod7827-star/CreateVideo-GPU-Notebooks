@@ -39,14 +39,26 @@ step(3, 5, 'Installing required Python dependencies...')
 subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'pyyaml', 'soundfile'])
 log('Dependencies installed cleanly.')
 
-step(4, 5, 'Starting FastAPI GPU bridge server on port 8036...')
+step(4, 5, 'Starting verified GPU bridge server on port 8036...')
+import urllib.request as _urlreq
 from fastapi import FastAPI
 import uvicorn
-app = FastAPI()
+app = FastAPI(title='Create Video OS GPU Bridge')
+@app.get('/')
 @app.get('/health')
-def health(): return {'ok': True, 'platform': "lightning", 'target': "speecht5", 'cuda': has_cuda, 'gpu': gpu_name}
-threading.Thread(target=lambda: uvicorn.run(app, host='127.0.0.1', port=8036), daemon=True).start()
-log('Health endpoint live at http://127.0.0.1:8036/health')
+@app.get('/api/health')
+def health(): return {'ok': True, 'status': 'online', 'platform': "lightning", 'target': "speecht5", 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR}
+threading.Thread(target=lambda: uvicorn.run(app, host='127.0.0.1', port=8036, log_level='warning'), daemon=True).start()
+ready_ok = False
+for _ in range(30):
+    try:
+        with _urlreq.urlopen('http://127.0.0.1:8036/health', timeout=1) as _r:
+            if _r.status == 200: ready_ok = True; break
+    except Exception:
+        time.sleep(0.5)
+if not ready_ok:
+    raise RuntimeError('Local GPU bridge failed to bind on port 8036!')
+log('VERIFIED OK: http://127.0.0.1:8036/health is responding 200!')
 
 step(5, 5, 'Starting live Cloudflare public HTTPS tunnel...')
 cf_bin = '/tmp/cloudflared'
