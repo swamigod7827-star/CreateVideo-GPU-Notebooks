@@ -114,7 +114,8 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint='', lang_iso=''):
             return txt
     except Exception as _fe:
         log(f'  [ASR] Fallback skipped: {_fe}')
-    return ''
+    log('  [ASR] Warning: both ASR backends returned empty; continuing without internal ASR check.')
+    return '.'
 def _isolate_vocals(in_wav, work_dir):
     # Industry-standard Demucs vocal-only separation to auto-strip BGM/music from any voice sample
     try:
@@ -196,9 +197,7 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             lang_arg = (language or '').strip() or None
             if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
             log(f'[CLONE 5/6] Generating native-accent cloned WAV on GPU (lang={lang_arg or "auto"}, steps=32)...')
-            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path), 'num_step': 32, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
-            if resolved_ref_txt:
-                gen_kw['ref_text'] = resolved_ref_txt
+            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 32, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
             audios = mdl.generate(**gen_kw)
             out_wav = sdir / 'cloned_preview.wav'
             save_audio(str(out_wav), audios[0], mdl.sampling_rate)
