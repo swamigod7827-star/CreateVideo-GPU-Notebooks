@@ -1,5 +1,4 @@
-# Create Video OS — Dynamic GPU Bridge for FireRedTTS Expressive Clone
-# Platform: LIGHTNING | Target: fireredtts | Cloning: True
+# STEP 1/5 — Hardware & CUDA Check (FireRedTTS Expressive Clone | LIGHTNING)
 import os, re, subprocess, sys, threading, time
 T0 = time.time()
 def step(n, total, msg):
@@ -18,7 +17,7 @@ if has_cuda:
     log(f'VRAM: {vram} GB ready')
 
 step(2, 5, 'Syncing latest GitHub repository...')
-REPO_URL = "https://github.com/debpalash/VoiceStudio"
+REPO_URL = 'https://github.com/debpalash/VoiceStudio'
 REPO_DIR = '/tmp/gpu_engine_repo'
 if REPO_URL:
     if not os.path.isdir(REPO_DIR):
@@ -55,6 +54,7 @@ TARGET_LABEL = 'FireRedTTS Expressive Clone'
 SUPPORTS_CLONING = True
 DEFAULT_MODEL = 'FireRedTTS'
 SYNTH_PATH = '/v1/audio/speech'
+_TARGET_MAX_REF_SEC = 8.0 if TARGET_ID in ('voicestudio', 'omnivoice', 'f5_tts', 'indic_f5') else 12.0
 _MODEL_CACHE = {'model': None, 'asr': None, 'lock': threading.Lock()}
 def _get_vs_model():
     if _MODEL_CACHE['model'] is not None:
@@ -72,29 +72,43 @@ def _get_vs_model():
         _MODEL_CACHE['model'] = mdl
         log('  [MODEL] Loaded & cached on GPU!')
         return mdl
-def _transcribe_ref(wav_path):
+def _transcribe_ref(wav_path, hint_text=''):
+    if (hint_text or '').strip():
+        return hint_text.strip()
     try:
         if _MODEL_CACHE['asr'] is None:
             from faster_whisper import WhisperModel
-            log('  [ASR] Loading tiny faster-whisper for automatic reference transcript...')
-            _MODEL_CACHE['asr'] = WhisperModel('base', device='cpu', compute_type='int8')
-        segs, _info = _MODEL_CACHE['asr'].transcribe(str(wav_path), vad_filter=True)
+            log('  [ASR] Loading faster-whisper (tiny) for auto reference transcript...')
+            _MODEL_CACHE['asr'] = WhisperModel('tiny', device='cpu', compute_type='int8')
+        segs, _info = _MODEL_CACHE['asr'].transcribe(str(wav_path), vad_filter=False)
         txt = ' '.join((s.text or '').strip() for s in segs).strip()
-        log(f'  [ASR] Transcript ({_info.language}): {txt[:80]}')
-        return txt
+        if txt:
+            log(f'  [ASR] Transcript ({_info.language}): {txt[:80]}')
+            return txt
     except Exception as _ae:
-        log(f'  [ASR] Skipped ({_ae})')
-        return ''
-def _prepare_ref_wav(raw_path, out_path, max_sec=8.0):
+        log(f'  [ASR] faster-whisper failed: {_ae}')
+    try:
+        from transformers import pipeline as _hf_pipe
+        log('  [ASR] Trying transformers whisper-tiny fallback...')
+        asr = _hf_pipe('automatic-speech-recognition', model='openai/whisper-tiny', device=0 if has_cuda else -1)
+        res = asr(str(wav_path))
+        txt = str((res or {}).get('text') or '').strip()
+        if txt:
+            log(f'  [ASR] Fallback transcript: {txt[:80]}')
+            return txt
+    except Exception as _fe:
+        log(f'  [ASR] Fallback skipped: {_fe}')
+    return 'Hello this is my natural speaking voice sample.'
+def _prepare_ref_wav(raw_path, out_path, max_sec=_TARGET_MAX_REF_SEC):
     data, sr = _sf.read(str(raw_path), dtype='float32')
     if getattr(data, 'ndim', 1) > 1:
         data = data.mean(axis=1)
     dur = len(data) / float(sr) if sr else 0.0
     if dur > max_sec:
         data = data[:int(sr * max_sec)]
-        log(f'  [TRIM] Reference audio trimmed {dur:.1f}s -> {max_sec:.1f}s (optimal cloning window)')
+        log(f'  [TRIM] Smart auto-trim: {dur:.1f}s -> {max_sec:.1f}s (optimal for {TARGET_ID})')
     else:
-        log(f'  [TRIM] Reference audio length OK: {dur:.1f}s')
+        log(f'  [TRIM] Reference length OK: {dur:.1f}s (limit {max_sec:.1f}s)')
     _sf.write(str(out_path), data, sr)
     return min(dur, max_sec)
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
@@ -102,9 +116,9 @@ app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/health')
 @app.get('/api/health')
 def health():
-    return {'ok': True, 'status': 'online', 'platform': 'lightning', 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'modelLoaded': _MODEL_CACHE['model'] is not None, 'endpoints': ['/health', '/clone', '/synthesize']}
+    return {'ok': True, 'status': 'online', 'platform': 'lightning', 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'maxRefSec': _TARGET_MAX_REF_SEC, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'modelLoaded': _MODEL_CACHE['model'] is not None, 'endpoints': ['/health', '/clone', '/synthesize']}
 @app.post('/clone')
-async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
+async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), ref_text: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
     if not SUPPORTS_CLONING:
         return JSONResponse(status_code=400, content={'ok': False, 'detail': f'{TARGET_LABEL} does not support zero-shot voice cloning.'})
     raw = await file.read()
@@ -113,7 +127,7 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
     sdir = VOICE_DIR / re.sub(r'[^a-zA-Z0-9_-]+', '-', slug or 'voice')
     sdir.mkdir(parents=True, exist_ok=True)
     raw_ref_path = sdir / 'ref_raw.wav'
-    ref_path = sdir / 'ref_8s.wav'
+    ref_path = sdir / 'ref_auto.wav'
     raw_ref_path.write_bytes(raw)
     synth_text = (text or '').strip() or 'Hello! This is a real cloned voice preview generated directly on GPU.'
     log(f'[CLONE 1/6] Received {slug} ({len(raw)} B) | target={target or TARGET_ID} | lang={language or "auto"} | chars={len(synth_text)}')
@@ -128,19 +142,17 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
         pass
     if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')):
         try:
-            log('[CLONE 2/6] Preparing & trimming reference WAV to optimal 8s...')
-            _prepare_ref_wav(raw_ref_path, ref_path, max_sec=8.0)
+            log(f'[CLONE 2/6] Smart auto-trimming reference WAV (max {_TARGET_MAX_REF_SEC:.0f}s)...')
+            _prepare_ref_wav(raw_ref_path, ref_path, max_sec=_TARGET_MAX_REF_SEC)
             log('[CLONE 3/6] Ensuring cloning model is loaded on GPU...')
             mdl = _get_vs_model()
-            log('[CLONE 4/6] Auto-transcribing reference audio for exact voice alignment...')
-            ref_txt = _transcribe_ref(ref_path) or None
+            log('[CLONE 4/6] Resolving reference transcript (Whisper auto-ASR)...')
+            resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text)
             from omnivoice.utils.audio import save_audio
             lang_arg = (language or '').strip() or None
             if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
-            log(f'[CLONE 5/6] Generating cloned WAV on GPU (lang={lang_arg or "auto"}, ref_text={"yes" if ref_txt else "none"})...')
-            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path)}
-            if ref_txt: gen_kw['ref_text'] = ref_txt
-            audios = mdl.generate(**gen_kw)
+            log(f'[CLONE 5/6] Generating cloned WAV on GPU (lang={lang_arg or "auto"})...')
+            audios = mdl.generate(text=synth_text, language=lang_arg, ref_audio=str(ref_path), ref_text=resolved_ref_txt)
             out_wav = sdir / 'cloned_preview.wav'
             save_audio(str(out_wav), audios[0], mdl.sampling_rate)
             wav_bytes = out_wav.read_bytes()
