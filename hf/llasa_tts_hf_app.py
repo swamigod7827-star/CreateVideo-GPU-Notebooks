@@ -108,8 +108,8 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint='', lang_iso=''):
         from transformers import pipeline as _hf_pipe
         log('  [ASR] Trying transformers whisper-small fallback...')
         asr = _hf_pipe('automatic-speech-recognition', model='openai/whisper-small', device=-1)
-        res = asr(str(wav_path), generate_kwargs={'language': w_lang} if w_lang else None)
-        txt = str((res or {}).get('text') or '').strip()
+        res = asr(str(wav_path), generate_kwargs={'language': w_lang}) if w_lang else asr(str(wav_path))
+        txt = str((res or {}).get('text') or '').strip() if isinstance(res, dict) else str(res or '').strip()
         if txt:
             log(f'  [ASR] Fallback transcript: {txt[:100]}')
             return txt
@@ -149,6 +149,107 @@ app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/api/health')
 def health():
     return {'ok': True, 'status': 'online', 'platform': 'hf', 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'maxRefSec': _TARGET_MAX_REF_SEC, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'modelLoaded': _MODEL_CACHE['model'] is not None, 'endpoints': ['/health', '/clone', '/synthesize']}
+_JOBS = {}
+def _run_clone_job(job_id, slug, target, raw, synth_text, language, lang_iso, ref_text):
+    def _j(step_msg, pct, status='running', **extra):
+        _JOBS[job_id] = {**_JOBS.get(job_id, {}), 'status': status, 'step': step_msg, 'pct': pct, **extra}
+        log(step_msg)
+    try:
+        sdir = VOICE_DIR / re.sub(r'[^a-zA-Z0-9_-]+', '-', slug or 'voice')
+        sdir.mkdir(parents=True, exist_ok=True)
+        raw_ref_path = sdir / 'ref_raw.wav'
+        ref_path = sdir / 'ref_auto.wav'
+        raw_ref_path.write_bytes(raw)
+        _j(f'[CLONE 1/6] Received {slug} ({len(raw)} B) | target={target or TARGET_ID}', 10)
+        if not os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')):
+            _j(f'Bridge ready for {TARGET_LABEL}. Start model server on port {ENGINE_PORT}.', 100, status='error', error=f'Bridge ready for {TARGET_LABEL} ({TARGET_ID}), start model server on port {ENGINE_PORT}.')
+            return
+        _j(f'[CLONE 2/6] Fast speech denoise & auto-trim (max {_TARGET_MAX_REF_SEC:.0f}s)...', 20)
+        _prepare_ref_wav(raw_ref_path, ref_path, max_sec=_TARGET_MAX_REF_SEC)
+        _j('[CLONE 3/6] Loading/verifying model weights on GPU...', 35)
+        mdl = _get_vs_model()
+        _j('[CLONE 4/6] Resolving reference transcript (Whisper CPU)...', 50)
+        resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text, lang_hint=language, lang_iso=lang_iso)
+        _MODEL_CACHE['asr'] = None
+        gc.collect()
+        if has_cuda: torch.cuda.empty_cache()
+        import numpy as _np
+        lang_arg = (language or '').strip() or None
+        if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
+        raw_parts = [p.strip() for p in re.split(r'(?<=[.!?।\n])\s+', synth_text) if p.strip()]
+        chunks = []
+        buf = ''
+        for _p in raw_parts:
+            if buf and len(buf) + len(_p) + 1 <= 110:
+                buf = (buf + ' ' + _p).strip()
+            elif len(_p) <= 110:
+                if buf: chunks.append(buf)
+                buf = _p
+            else:
+                if buf: chunks.append(buf); buf = ''
+                cur = ''
+                for _w in _p.split():
+                    if cur and len(cur) + len(_w) + 1 > 105:
+                        chunks.append(cur); cur = _w
+                    else:
+                        cur = (cur + ' ' + _w).strip()
+                if cur: chunks.append(cur)
+        if buf: chunks.append(buf)
+        if not chunks: chunks = [synth_text]
+        wav_parts = []
+        pause = _np.zeros(int(mdl.sampling_rate * 0.14), dtype=_np.float32)
+        with torch.inference_mode():
+            for ci, ctxt in enumerate(chunks, 1):
+                cpct = 55 + int((ci - 1) / max(len(chunks), 1) * 38)
+                _j(f'[CLONE 5/6] Generating chunk {ci}/{len(chunks)}: {ctxt[:55]}', cpct)
+                gen_kw = {'text': ctxt, 'language': lang_arg, 'ref_audio': str(ref_path), 'ref_text': resolved_ref_txt or '.', 'num_step': 24, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+                try:
+                    audios = mdl.generate(**gen_kw)
+                except torch.OutOfMemoryError:
+                    gc.collect()
+                    if has_cuda: torch.cuda.empty_cache()
+                    gen_kw['num_step'] = 16
+                    audios = mdl.generate(**gen_kw)
+                a0 = audios[0]
+                if hasattr(a0, 'detach'): a0 = a0.detach().cpu().float().numpy()
+                a0 = _np.asarray(a0, dtype=_np.float32).squeeze()
+                if a0.ndim > 1: a0 = a0.mean(axis=0)
+                wav_parts.append(a0)
+                if ci < len(chunks): wav_parts.append(pause)
+                if has_cuda: torch.cuda.empty_cache()
+        merged = _np.concatenate(wav_parts) if len(wav_parts) > 1 else wav_parts[0]
+        out_wav = sdir / 'cloned_preview.wav'
+        _sf.write(str(out_wav), merged, int(mdl.sampling_rate))
+        _j(f'[CLONE 6/6] SUCCESS! Ready ({out_wav.stat().st_size} B WAV)', 100, status='done', wavPath=str(out_wav), wavBytes=out_wav.stat().st_size, refText=str(resolved_ref_txt or ''))
+    except Exception as _e:
+        log(f'[CLONE ERROR] {_e}')
+        traceback.print_exc()
+        _j(f'GPU cloning error: {str(_e)[:260]}', 100, status='error', error=str(_e)[:260])
+@app.post('/clone-async')
+async def clone_voice_async(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), lang_iso: str = Form(''), ref_text: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
+    if not SUPPORTS_CLONING:
+        return JSONResponse(status_code=400, content={'ok': False, 'detail': f'{TARGET_LABEL} does not support zero-shot voice cloning.'})
+    raw = await file.read()
+    if not raw or len(raw) < 8000:
+        return JSONResponse(status_code=400, content={'ok': False, 'detail': f'Reference sample too small ({len(raw)} bytes). Upload a clear 5-10s WAV/MP3.'})
+    job_id = __import__('uuid').uuid4().hex[:12]
+    synth_text = (text or '').strip() or 'Hello! This is a real cloned voice preview generated directly on GPU.'
+    _JOBS[job_id] = {'status': 'running', 'step': 'Queued on GPU...', 'pct': 5}
+    threading.Thread(target=_run_clone_job, args=(job_id, slug, target, raw, synth_text, language, lang_iso, ref_text), daemon=True).start()
+    return {'ok': True, 'jobId': job_id}
+@app.get('/clone-status/{job_id}')
+def clone_status(job_id: str):
+    info = _JOBS.get(job_id)
+    if not info: return JSONResponse(status_code=404, content={'ok': False, 'detail': 'Job not found'})
+    return {'ok': True, 'status': info.get('status'), 'step': info.get('step'), 'pct': info.get('pct'), 'wavBytes': info.get('wavBytes', 0), 'refText': info.get('refText', ''), 'error': info.get('error', '')}
+@app.get('/clone-result/{job_id}')
+def clone_result(job_id: str):
+    info = _JOBS.get(job_id)
+    if not info or info.get('status') != 'done' or not info.get('wavPath'):
+        return JSONResponse(status_code=404, content={'ok': False, 'detail': 'Audio not ready'})
+    wav_bytes = pathlib.Path(info['wavPath']).read_bytes()
+    _hdrs = {'X-Ref-Transcript': base64.urlsafe_b64encode(str(info.get('refText') or '').encode('utf-8')).decode('ascii')[:4000]}
+    return Response(content=wav_bytes, media_type='audio/wav', headers=_hdrs)
 @app.post('/clone')
 async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), lang_iso: str = Form(''), ref_text: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
     if not SUPPORTS_CLONING:
