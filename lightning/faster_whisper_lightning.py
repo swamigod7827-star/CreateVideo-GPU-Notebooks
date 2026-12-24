@@ -36,11 +36,13 @@ else:
     log('No external repo URL configured — using lightweight FastAPI bridge.')
 
 step(3, 5, 'Installing required Python dependencies...')
-subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile'])
+subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile', 'transformers', 'accelerate', 'safetensors', 'torchaudio', 'librosa', 'einops', 'scipy'])
+if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')) and REPO_DIR not in sys.path:
+    sys.path.insert(0, REPO_DIR)
 log('Dependencies installed cleanly.')
 
-step(4, 5, 'Starting verified GPU bridge server on port 8039...')
-import pathlib, urllib.request as _urlreq
+step(4, 5, 'Starting verified GPU bridge + real cloning server on port 8039...')
+import pathlib, traceback, urllib.request as _urlreq
 from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import JSONResponse, Response
 import uvicorn
@@ -52,12 +54,29 @@ TARGET_LABEL = 'Faster-Whisper Local STT'
 SUPPORTS_CLONING = False
 DEFAULT_MODEL = 'large-v3-turbo'
 SYNTH_PATH = '/v1/audio/speech'
+_MODEL_CACHE = {'model': None, 'lock': threading.Lock()}
+def _get_vs_model():
+    if _MODEL_CACHE['model'] is not None:
+        return _MODEL_CACHE['model']
+    with _MODEL_CACHE['lock']:
+        if _MODEL_CACHE['model'] is not None:
+            return _MODEL_CACHE['model']
+        if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')) and REPO_DIR not in sys.path:
+            sys.path.insert(0, REPO_DIR)
+        from omnivoice.models.omnivoice import OmniVoice
+        device = 'cuda' if has_cuda else 'cpu'
+        dtype = torch.float16 if device == 'cuda' else torch.float32
+        log(f'Loading VoiceStudio cloning model on {device} ({dtype})... first run downloads weights (~1-2 min).')
+        mdl = OmniVoice.from_pretrained('k2-fsa/OmniVoice', device_map=device, dtype=dtype, allow_tokenizer_fallback=True)
+        _MODEL_CACHE['model'] = mdl
+        log('VoiceStudio cloning model loaded & cached on GPU!')
+        return mdl
 app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 @app.get('/')
 @app.get('/health')
 @app.get('/api/health')
 def health():
-    return {'ok': True, 'status': 'online', 'platform': "lightning", 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'endpoints': ['/health', '/clone', '/synthesize']}
+    return {'ok': True, 'status': 'online', 'platform': 'lightning', 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'modelLoaded': _MODEL_CACHE['model'] is not None, 'endpoints': ['/health', '/clone', '/synthesize']}
 @app.post('/clone')
 async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
     if not SUPPORTS_CLONING:
@@ -69,7 +88,8 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
     sdir.mkdir(parents=True, exist_ok=True)
     ref_path = sdir / 'ref.wav'
     ref_path.write_bytes(raw)
-    log(f'Received /clone for {slug} ({len(raw)} B) | target={target or TARGET_ID} | lang={language}')
+    synth_text = (text or '').strip() or 'Hello! This is a real cloned voice preview generated directly on GPU.'
+    log(f'Received /clone for {slug} ({len(raw)} B) | target={target or TARGET_ID} | lang={language or "auto"} | chars={len(synth_text)}')
     try:
         _req = _urlreq.Request(f'http://127.0.0.1:{ENGINE_PORT}/clone', data=raw, headers={'Content-Type': 'audio/wav'}, method='POST')
         with _urlreq.urlopen(_req, timeout=180) as _r:
@@ -78,6 +98,23 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
                 return Response(content=_out, media_type='audio/wav')
     except Exception:
         pass
+    if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')):
+        try:
+            mdl = _get_vs_model()
+            from omnivoice.utils.audio import save_audio
+            lang_arg = (language or '').strip() or None
+            if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
+            log(f'Generating real cloned WAV for {slug} (lang={lang_arg or "auto"})...')
+            audios = mdl.generate(text=synth_text, language=lang_arg, ref_audio=str(ref_path))
+            out_wav = sdir / 'cloned_preview.wav'
+            save_audio(str(out_wav), audios[0], mdl.sampling_rate)
+            wav_bytes = out_wav.read_bytes()
+            log(f'SUCCESS! Cloned WAV ready: {len(wav_bytes)} bytes')
+            return Response(content=wav_bytes, media_type='audio/wav')
+        except Exception as _e:
+            log(f'Cloning error: {_e}')
+            traceback.print_exc()
+            return JSONResponse(status_code=500, content={'ok': False, 'detail': f'GPU cloning error: {str(_e)[:260]}'})
     return JSONResponse(status_code=501, content={'ok': False, 'savedRef': True, 'refPath': str(ref_path), 'detail': f'Bridge ready for {TARGET_LABEL} ({TARGET_ID}), reference WAV received ({len(raw)} B). Start the {TARGET_LABEL} model server on port {ENGINE_PORT} to generate real cloned WAV audio.'})
 @app.post('/synthesize')
 async def synthesize(payload: dict):
