@@ -72,23 +72,29 @@ def _get_vs_model():
         _MODEL_CACHE['model'] = mdl
         log('  [MODEL] Loaded & cached on GPU!')
         return mdl
-def _transcribe_ref(wav_path, hint_text='', lang_hint=''):
+def _transcribe_ref(wav_path, hint_text='', lang_hint='', lang_iso=''):
     if (hint_text or '').strip():
         return hint_text.strip()
+    # Dynamic language resolution across ALL 646 languages — ZERO hardcoded if/elif list!
     w_lang = None
-    lh = (lang_hint or '').strip().lower()
-    if lh.startswith('hi') or 'hindi' in lh: w_lang = 'hi'
-    elif lh.startswith('en') or 'english' in lh: w_lang = 'en'
-    elif lh.startswith('es') or 'spanish' in lh: w_lang = 'es'
-    elif lh.startswith('fr') or 'french' in lh: w_lang = 'fr'
-    elif lh.startswith('de') or 'german' in lh: w_lang = 'de'
+    try:
+        from faster_whisper.tokenizer import _LANGUAGE_CODES as _WLANGS
+        _cand = (lang_iso or '').strip().lower().split('-')[0]
+        if _cand in _WLANGS:
+            w_lang = _cand
+        elif lang_hint:
+            _lh = lang_hint.strip().lower()
+            if _lh in _WLANGS:
+                w_lang = _lh
+    except Exception:
+        w_lang = None
     try:
         if _MODEL_CACHE['asr'] is None:
             from faster_whisper import WhisperModel
             asr_dev = 'cuda' if has_cuda else 'cpu'
             asr_type = 'float16' if has_cuda else 'int8'
             asr_size = 'small' if has_cuda else 'base'
-            log(f'  [ASR] Loading faster-whisper ({asr_size} on {asr_dev}) for accurate native transcript...')
+            log(f'  [ASR] Loading faster-whisper ({asr_size} on {asr_dev})...')
             _MODEL_CACHE['asr'] = WhisperModel(asr_size, device=asr_dev, compute_type=asr_type)
         segs, _info = _MODEL_CACHE['asr'].transcribe(str(wav_path), language=w_lang, vad_filter=False)
         txt = ' '.join((s.text or '').strip() for s in segs).strip()
@@ -108,7 +114,7 @@ def _transcribe_ref(wav_path, hint_text='', lang_hint=''):
             return txt
     except Exception as _fe:
         log(f'  [ASR] Fallback skipped: {_fe}')
-    return 'नमस्ते यह मेरी आवाज़ का सैंपल है।' if w_lang == 'hi' else 'Hello this is my natural speaking voice sample.'
+    return ''
 def _isolate_vocals(in_wav, work_dir):
     # Industry-standard Demucs vocal-only separation to auto-strip BGM/music from any voice sample
     try:
@@ -156,7 +162,7 @@ app = FastAPI(title=f'Create Video OS GPU Bridge — {TARGET_LABEL}')
 def health():
     return {'ok': True, 'status': 'online', 'platform': 'lightning', 'target': TARGET_ID, 'label': TARGET_LABEL, 'supportsCloning': SUPPORTS_CLONING, 'defaultModel': DEFAULT_MODEL, 'synthesisPath': SYNTH_PATH, 'maxRefSec': _TARGET_MAX_REF_SEC, 'cuda': has_cuda, 'gpu': gpu_name, 'repoDir': REPO_DIR, 'modelLoaded': _MODEL_CACHE['model'] is not None, 'endpoints': ['/health', '/clone', '/synthesize']}
 @app.post('/clone')
-async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), ref_text: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
+async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: str = Form(''), language: str = Form(''), lang_iso: str = Form(''), ref_text: str = Form(''), model: str = Form(''), file: UploadFile = File(...)):
     if not SUPPORTS_CLONING:
         return JSONResponse(status_code=400, content={'ok': False, 'detail': f'{TARGET_LABEL} does not support zero-shot voice cloning.'})
     raw = await file.read()
@@ -185,12 +191,15 @@ async def clone_voice(slug: str = Form('voice'), target: str = Form(''), text: s
             log('[CLONE 3/6] Ensuring cloning model is loaded on GPU...')
             mdl = _get_vs_model()
             log('[CLONE 4/6] Resolving reference transcript (Whisper auto-ASR)...')
-            resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text, lang_hint=language)
+            resolved_ref_txt = _transcribe_ref(ref_path, hint_text=ref_text, lang_hint=language, lang_iso=lang_iso)
             from omnivoice.utils.audio import save_audio
             lang_arg = (language or '').strip() or None
             if lang_arg and lang_arg.lower() in ('auto', 'multi-lingual'): lang_arg = None
             log(f'[CLONE 5/6] Generating native-accent cloned WAV on GPU (lang={lang_arg or "auto"}, steps=32)...')
-            audios = mdl.generate(text=synth_text, language=lang_arg, ref_audio=str(ref_path), ref_text=resolved_ref_txt, num_step=32, guidance_scale=2.0, denoise=True, postprocess_output=True)
+            gen_kw = {'text': synth_text, 'language': lang_arg, 'ref_audio': str(ref_path), 'num_step': 32, 'guidance_scale': 2.0, 'denoise': True, 'postprocess_output': True}
+            if resolved_ref_txt:
+                gen_kw['ref_text'] = resolved_ref_txt
+            audios = mdl.generate(**gen_kw)
             out_wav = sdir / 'cloned_preview.wav'
             save_audio(str(out_wav), audios[0], mdl.sampling_rate)
             wav_bytes = out_wav.read_bytes()
