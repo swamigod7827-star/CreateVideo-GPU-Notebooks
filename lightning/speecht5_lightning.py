@@ -36,10 +36,11 @@ else:
     log('No external repo URL configured — using lightweight FastAPI bridge.')
 
 step(3, 5, 'Installing required Python dependencies...')
-subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile', 'transformers', 'accelerate', 'safetensors', 'torchaudio', 'librosa', 'einops', 'scipy', 'faster-whisper', 'demucs'])
+_EXTRA_PKGS = ['f5-tts'] if 'speecht5' in ('f5_tts', 'indic_f5') else []
+subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', 'fastapi', 'uvicorn', 'python-multipart', 'pyyaml', 'soundfile', 'transformers', 'accelerate', 'safetensors', 'torchaudio', 'librosa', 'einops', 'scipy', 'faster-whisper', *_EXTRA_PKGS])
 if os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')) and REPO_DIR not in sys.path:
     sys.path.insert(0, REPO_DIR)
-log('All dependencies installed cleanly (including faster-whisper for auto reference transcript).')
+log('All dependencies installed cleanly.')
 
 step(4, 5, 'Starting verified GPU bridge + real cloning server on port 8036...')
 import base64, pathlib, traceback, urllib.request as _urlreq
@@ -161,11 +162,47 @@ def _run_clone_job(job_id, slug, target, raw, synth_text, language, lang_iso, re
         ref_path = sdir / 'ref_auto.wav'
         raw_ref_path.write_bytes(raw)
         _j(f'[CLONE 1/6] Received {slug} ({len(raw)} B) | target={target or TARGET_ID}', 10)
+        _j(f'[CLONE 2/6] Fast speech denoise & auto-trim (max {_TARGET_MAX_REF_SEC:.0f}s)...', 20)
+        _prepare_ref_wav(raw_ref_path, ref_path, max_sec=_TARGET_MAX_REF_SEC)
+        # Native IndicF5 path (ai4bharat/IndicF5 — 1,417+ hrs Indian speech)
+        if TARGET_ID == 'indic_f5':
+            import numpy as _np
+            from transformers import AutoModel as _AutoModel
+            _j('[CLONE 3/6] Loading IndicF5 (ai4bharat/IndicF5) on GPU...', 35)
+            _tok = os.environ.get('HF_TOKEN') or None
+            if _MODEL_CACHE['model'] is None:
+                _MODEL_CACHE['model'] = _AutoModel.from_pretrained('ai4bharat/IndicF5', trust_remote_code=True, token=_tok)
+            _j('[CLONE 4/6] Resolving reference transcript (Whisper CPU)...', 50)
+            _rtxt = _transcribe_ref(ref_path, hint_text=ref_text, lang_hint=language, lang_iso=lang_iso)
+            _j('[CLONE 5/6] Generating native IndicF5 audio...', 72)
+            _aud = _MODEL_CACHE['model'](synth_text, ref_audio_path=str(ref_path), ref_text=_rtxt or '.')
+            _aud = _np.asarray(_aud)
+            if _aud.dtype == _np.int16: _aud = _aud.astype(_np.float32) / 32768.0
+            out_wav = sdir / 'cloned_preview.wav'
+            _sf.write(str(out_wav), _aud.astype(_np.float32).squeeze(), 24000)
+            _j(f'[CLONE 6/6] SUCCESS! Ready ({out_wav.stat().st_size} B WAV)', 100, status='done', wavPath=str(out_wav), wavBytes=out_wav.stat().st_size, refText=str(_rtxt or ''))
+            return
+        # Native Meta MMS-TTS path (1,100+ world & tribal dialects)
+        if TARGET_ID == 'mms_tts':
+            import numpy as _np
+            from transformers import VitsModel as _Vits, AutoTokenizer as _Tok
+            _iso = (lang_iso or language or '').strip().lower()
+            if not _iso: raise RuntimeError('MMS-TTS requires an ISO language code (e.g. hin, eng, tam).')
+            _repo = f'facebook/mms-tts-{_iso}'
+            _j(f'[CLONE 3/6] Loading Meta MMS-TTS ({_repo})...', 40)
+            _tk = _Tok.from_pretrained(_repo)
+            _vm = _Vits.from_pretrained(_repo)
+            _j('[CLONE 5/6] Synthesizing native MMS-TTS audio...', 72)
+            _inp = _tk(synth_text, return_tensors='pt')
+            with torch.inference_mode():
+                _wav = _vm(**_inp).waveform.squeeze().cpu().float().numpy()
+            out_wav = sdir / 'cloned_preview.wav'
+            _sf.write(str(out_wav), _np.asarray(_wav, dtype=_np.float32), int(getattr(_vm.config, 'sampling_rate', 16000)))
+            _j(f'[CLONE 6/6] SUCCESS! Ready ({out_wav.stat().st_size} B WAV)', 100, status='done', wavPath=str(out_wav), wavBytes=out_wav.stat().st_size, refText='')
+            return
         if not os.path.isdir(os.path.join(REPO_DIR, 'omnivoice')):
             _j(f'Bridge ready for {TARGET_LABEL}. Start model server on port {ENGINE_PORT}.', 100, status='error', error=f'Bridge ready for {TARGET_LABEL} ({TARGET_ID}), start model server on port {ENGINE_PORT}.')
             return
-        _j(f'[CLONE 2/6] Fast speech denoise & auto-trim (max {_TARGET_MAX_REF_SEC:.0f}s)...', 20)
-        _prepare_ref_wav(raw_ref_path, ref_path, max_sec=_TARGET_MAX_REF_SEC)
         _j('[CLONE 3/6] Loading/verifying model weights on GPU...', 35)
         mdl = _get_vs_model()
         _j('[CLONE 4/6] Resolving reference transcript (Whisper CPU)...', 50)
